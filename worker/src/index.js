@@ -22,15 +22,15 @@ const RATE_LIMIT_RPM = 20;
 const PRICING = {
   'dist/normal': {
     amount: '0.002',
-    description: 'Distribution Math API — normal distribution: PDF, CDF, or quantile (inverse CDF) for a given x (or probability p when op=quantile). Parameters: x (value or p in [0,1] for quantile), mu (mean, default 0), sigma (std dev, default 1), op (pdf|cdf|quantile, default pdf). Uses erfc-based CDF and Acklam inverse-normal (1e-9). Returns {dist, op, params, x, value, receipt}. Example: /dist/normal?x=1.96&op=cdf ≈ 0.975.',
+    description: 'Distribution Math API — normal PDF, CDF, or quantile. Params: x (or p in [0,1] for quantile), mu (default 0), sigma (default 1), op (pdf|cdf|quantile). erfc-based CDF, Acklam inverse-normal 1e-9. Returns {dist,op,params,x,value,receipt}. Ex: /dist/normal?x=1.96&op=cdf ≈ 0.975.',
   },
   'dist/t': {
     amount: '0.002',
-    description: 'Distribution Math API — Student t distribution: CDF or quantile (inverse CDF). Parameters: x (value or p in [0,1] for quantile), dof (integer >=1), op (cdf|quantile, default cdf). CDF via incomplete beta continued fraction (Lentz); quantile via bisection on CDF (tol 1e-9). Returns {dist, op, params, x, value, receipt}. Example: /dist/t?x=2.09&dof=18&op=cdf ≈ 0.974.',
+    description: 'Distribution Math API — Student t CDF or quantile. Params: x (or p for quantile), dof (int >=1), op (cdf|quantile). CDF via incomplete beta CF; quantile bisection tol 1e-9. Returns {dist,op,params,x,value,receipt}. Ex: /dist/t?x=2.09&dof=18&op=cdf ≈ 0.974.',
   },
   'dist/fit': {
     amount: '0.002',
-    description: 'Distribution Math API — MLE distribution fitting: given comma-separated data (10-1000 finite numbers), fits normal, lognormal (positive data only), exponential (positive data), and uniform distributions via MLE. Each fit returns {params, loglik, ksD}. Returns {n, fits[], best (lowest-D), receipt}. Example: /dist/fit?data=2.1,1.9,2.3,2.0,2.2,1.8,2.4,2.1,2.0,2.2.',
+    description: 'Distribution Math API — MLE fit normal/lognormal/exponential/uniform on comma-separated data (10-1000). Each fit: {params,loglik,ksD}. Returns {n,fits[],best,receipt}. Ex: /dist/fit?data=2.1,1.9,2.3,2.0,2.2,1.8,2.4,2.1,2.0,2.2.',
   },
 };
 
