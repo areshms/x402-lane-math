@@ -23,6 +23,8 @@ x402 pay-per-call distribution math microservice. Pure in-worker math — zero n
 - **`GET /openapi.json`** — OpenAPI 3.1.0 spec
 - **`GET /icon.png`** — 1x1 PNG placeholder
 
+The uniform fit KS-D uses the standard Kolmogorov-Smirnov D statistic with no Lilliefors correction (the distribution of D under the uniform null with estimated bounds is not the standard KS distribution; use the D value as a relative goodness-of-fit measure, not a formal p-value).
+
 ## Precision
 
 Exact float results (JavaScript Number), no rounding beyond 10 significant digits.

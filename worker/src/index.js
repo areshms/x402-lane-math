@@ -195,7 +195,7 @@ const BAZAAR_EXTS = {
       dof: PSTR('Degrees of freedom (integer >= 1). Example: 18'),
       op: PSTR('Operation: cdf or quantile (default cdf). Example: cdf'),
     }, []) },
-    { dist: 't', op: 'cdf', params: { dof: 18 }, x: 2.09, value: 0.974697, receipt: 'sha256-0000000000000000000000000000000000000000000000000000000000000000' },
+    { dist: 't', op: 'cdf', params: { dof: 18 }, x: 2.09, value: 0.974459756734981, receipt: 'sha256-0000000000000000000000000000000000000000000000000000000000000000' },
     { queryParams: { x: '2.09', dof: '18', op: 'cdf' } }
   ),
   'dist/fit': bazaarExtension(
@@ -402,12 +402,14 @@ function normalPdf(x, mu, sigma) {
 }
 
 // Acklam inverse-normal (quantile) — 1e-9 precision
+// Three-region algorithm:
+//   tail (p < 0.0465):   r = sqrt(-2*ln(p)), rational in r
+//   tail (p > 0.9535):   r = sqrt(-2*ln(1-p)), rational in r, negated
+//   central:             q = p - 0.5,  r = q*q,  rational in r * q
 function normalQuantile(p, mu, sigma) {
   if (p <= 0) return -Infinity;
   if (p >= 1) return Infinity;
-  // Rational approximation over [0.5, 1)
-  // Acklam algorithm: for p in (0,1), compute z ~ N(0,1) quantile
-  const q = p > 0.5 ? 1 - p : p;  // work in the lower tail
+  if (p === 0.5) return mu;
   const a = [
     -3.969683028665376e+01, 2.209460984245205e+02,
     -2.759285104469687e+02, 1.383577518672690e+02,
@@ -427,78 +429,129 @@ function normalQuantile(p, mu, sigma) {
     7.784695709041462e-03, 3.224671290700398e-01,
     2.445134137142996e+00, 3.754408661907416e+00,
   ];
-  const r = Math.sqrt(-2 * Math.log(q));
   let z;
-  if (q < 0.0465) {
-    // Low tail: r-approximation returns the correct signed negative z-score
+  if (p < 0.0465) {
+    // Lower tail: p < 0.0465
+    const r = Math.sqrt(-2 * Math.log(p));
     z = (((((c[0] * r + c[1]) * r + c[2]) * r + c[3]) * r + c[4]) * r + c[5]) /
         ((((d[0] * r + d[1]) * r + d[2]) * r + d[3]) * r + 1);
+  } else if (p > 0.9535) {
+    // Upper tail: p > 0.9535
+    const r = Math.sqrt(-2 * Math.log(1 - p));
+    z = -((((((c[0] * r + c[1]) * r + c[2]) * r + c[3]) * r + c[4]) * r + c[5]) /
+          ((((d[0] * r + d[1]) * r + d[2]) * r + d[3]) * r + 1));
   } else {
-    // Central region: q-polynomial returns the positive absolute z-score;
-    // negate since we are in the lower tail (q < 0.5)
-    z = -((((((a[0] * q + a[1]) * q + a[2]) * q + a[3]) * q + a[4]) * q + a[5]) /
-          (((((b[0] * q + b[1]) * q + b[2]) * q + b[3]) * q + b[4]) * q + 1));
+    // Central region: 0.0465 <= p <= 0.9535
+    const q = p - 0.5;
+    const r = q * q;
+    const num = (((((a[0] * r + a[1]) * r + a[2]) * r + a[3]) * r + a[4]) * r + a[5]) * q;
+    const den = (((((b[0] * r + b[1]) * r + b[2]) * r + b[3]) * r + b[4]) * r + 1);
+    z = num / den;
   }
-  // z is now the negative quantile (lower tail, p < 0.5 side);
-  // negate for upper half (p > 0.5)
-  if (p > 0.5) z = -z;
   return mu + sigma * z;
 }
 
 // --- Student t distribution helpers ---
 
-// Log beta function
+// Log beta function using Lanczos approximation for ln(Gamma)
 function logBeta(a, b) {
-  // Stirling approximation: ln(Gamma(z)) ~ (z-0.5)*ln(z) - z + 0.5*ln(2*pi)
-  const lng = (z) => {
-    if (z < 0.5) return Math.log(Math.PI / Math.sin(Math.PI * z)) - lng(1 - z);
-    return (z - 0.5) * Math.log(z) - z + 0.5 * Math.log(2 * Math.PI) + 1 / (12 * z) - 1 / (360 * z * z * z);
-  };
-  return lng(a) + lng(b) - lng(a + b);
+  return lngamma(a) + lngamma(b) - lngamma(a + b);
 }
 
-// Regularized incomplete beta function (continued fraction, backward recurrence)
-// Uses the standard continued fraction:
-// I_x(a,b) = (x^a * (1-x)^b) / (a * B(a,b)) * 1/(1 + d1/(1 + d2/(1 + ...)))
+// Lanczos approximation for ln(Gamma(z)), z > 0 (GSL 9-term)
+function lngamma(z) {
+  if (z < 0.5) {
+    return Math.log(Math.PI / Math.sin(Math.PI * z)) - lngamma(1 - z);
+  }
+  // Lanczos coefficients (GSL 7-term, z shifted)
+  const c = [0.99999999999980993, 676.5203681218851, -1259.1392167224028,
+             771.32342877765313, -176.61502916214059, 12.507343278686905,
+             -0.13857109526572012, 9.9843695780195716e-6, 1.5056327351493116e-7];
+  let x = z - 1;
+  let s = c[0];
+  for (let i = 1; i < 9; i++) {
+    s += c[i] / (x + i);
+  }
+  const t = x + 7.5;
+  return 0.5 * Math.log(2 * Math.PI) + (x + 0.5) * Math.log(t) - t + Math.log(s);
+}
+
+// Regularized incomplete beta function (Lentz continued fraction)
+// Uses the standard continued fraction form:
+// I_x(a,b) = (x^a * (1-x)^b) / (a * B(a,b)) * CF
+// CF = 1/(1 + d1/(1 + d2/(1 + ...)))
 // where d_{2m-1} = -(a+m-1)(a+b+m-1)x / ((a+2m-2)(a+2m-1))   [odd]
 //       d_{2m}   = m(b-m)x / ((a+2m-1)(a+2m))                [even]
-// Evaluated via backward recurrence with convergence check.
+// Evaluated via forward Lentz method (modified Lentz-T.), iterating until
+// the fraction stops changing by > 1e-12 relative; capped at 1000 iterations.
+// Symmetry split: x <= (a+1)/(a+b+2) uses direct form, else 1 - I_{1-x}(b,a).
 function regularizedIncompleteBeta(a, b, x) {
   if (x < 0 || x > 1) return 0;
   if (x === 0 || x === 1) return x;
 
-  // Use symmetry: I_x(a,b) = 1 - I_{1-x}(b,a) when x is too large
+  // Domain split: evaluate directly when x in the "small" side
   if (x > (a + 1) / (a + b + 2)) {
     return 1 - regularizedIncompleteBeta(b, a, 1 - x);
   }
 
   const lbeta = logBeta(a, b);
   const front = Math.exp(Math.log(x) * a + Math.log(1 - x) * b - lbeta) / a;
-  const maxIter = 500;
-  const eps = 1e-14;
+  const maxIter = 1000;
+  const eps = 1e-12;
 
-  // Generate all d terms up to maxIter, then backward recurse
-  const terms = new Array(maxIter);
-  for (let m = 1; m <= Math.ceil(maxIter / 2); m++) {
-    const idx_odd = 2 * m - 2;    // d_{2m-1}
-    const idx_even = 2 * m - 1;   // d_{2m}
-    if (idx_odd < maxIter) {
-      terms[idx_odd] = -(a + m - 1) * (a + b + m - 1) * x / ((a + 2 * m - 2) * (a + 2 * m - 1));
+  // Modified Lentz continued fraction evaluation.
+  // The continued fraction is:  1 / (1 + d1/(1 + d2/(1 + d3/(1 + ...))))
+  // In standard Lentz form (b0 + a1/(b1 + a2/(b2 + ...))):
+  //   b0 = 0,  a1 = 1,  b1 = 1,  a2 = d1,  b2 = 1,  a3 = d2,  b3 = 1, ...
+  // The result is I_x(a,b) = front * CF, where CF = Lentz(b0, a[], b[]).
+  //
+  // For j=1..N:  (step j uses a_j, b_j)
+  //   D_j = b_j + a_j * D_{j-1}   (D_0 = 0)
+  //   C_j = b_j + a_j / C_{j-1}   (C_0 = b0, or tiny if b0=0)
+  //   delta_j = C_j / D_j
+  //   f_j = f_{j-1} * delta_j      (f_0 = b0, or tiny if b0=0)
+  const tiny = 1e-30;
+  let f = tiny;  // b0 = 0, use tiny
+  let C = tiny;  // C_0 = b0
+  let D = 0;     // D_0 = 0
+
+  for (let m = 1; m <= maxIter; m++) {
+    // Compute d_m (the m-th partial numerator in the CF)
+    // Odd  m = 2k-1: d_{2k-1} = -(a+k-1)(a+b+k-1)x / ((a+2k-2)(a+2k-1))
+    // Even m = 2k:   d_{2k}   = k(b-k)x / ((a+2k-1)(a+2k))
+    let a_j, b_j;
+    if (m === 1) {
+      a_j = 1; b_j = 1;
+    } else {
+      const dIndex = m - 1;  // a_j = d_{j-1}
+      if (dIndex % 2 === 1) {
+        // odd-indexed d: d_{2k-1} with k = (dIndex+1)/2
+        const k = (dIndex + 1) / 2;
+        a_j = -(a + k - 1) * (a + b + k - 1) * x / ((a + 2 * k - 2) * (a + 2 * k - 1));
+      } else {
+        // even-indexed d: d_{2k} with k = dIndex/2
+        const k = dIndex / 2;
+        a_j = k * (b - k) * x / ((a + 2 * k - 1) * (a + 2 * k));
+      }
+      b_j = 1;
     }
-    if (idx_even < maxIter) {
-      terms[idx_even] = m * (b - m) * x / ((a + 2 * m - 1) * (a + 2 * m));
+
+    D = b_j + a_j * D;
+    if (D === 0) D = tiny;
+    C = b_j + a_j / C;
+    if (C === 0) C = tiny;
+    D = 1 / D;
+    const delta = C * D;
+    f = f * delta;
+
+    if (Math.abs(delta - 1) < eps) {
+      // Converged — CF = f
+      return front * f;
     }
   }
 
-  // Backward recurrence: f_N = 0, f_n = d_n / (1 + f_{n+1})
-  // The continued fraction = f_1 (the innermost after back-substitution)
-  // Denominator = 1 + f_1
-  let f = 0.0;
-  for (let n = maxIter - 1; n >= 0; n--) {
-    f = terms[n] / (1.0 + f);
-  }
-
-  return front / (1.0 + f);
+  // Did not converge — fallback
+  return front * f;
 }
 
 // t CDF: F(x) = I_{t/(t+x^2)}(dof/2, 1/2)  (one-sided for x >= 0)
@@ -694,7 +747,7 @@ const OAPI_DOC = {
       get: {
         operationId: 'distFit',
         summary: 'Distribution fitting — $0.002 per fit',
-        description: 'MLE distribution fitting: given comma-separated data (10-1000 finite numbers), fits normal, lognormal (positive data only), exponential (positive data), and uniform via MLE. Each fit returns {params, loglik, ksD (Kolmogorov-Smirnov D)}. Returns {n, fits[], best (lowest-D), receipt}. Example: data=2.1,1.9,2.3,2.0,2.2,1.8,2.4,2.1,2.0,2.2.',
+        description: 'MLE distribution fitting: given comma-separated data (10-1000 finite numbers), fits normal, lognormal (positive data only), exponential (positive data), and uniform via MLE. Each fit returns {params, loglik, ksD (Kolmogorov-Smirnov D)}. Returns {n, fits[], best (lowest-D), receipt (sha256 of per-fit params+ksD)}. Example: data=2.1,1.9,2.3,2.0,2.2,1.8,2.4,2.1,2.0,2.2.',
         tags: ['Distribution Fit'],
         'x-payment-info': { price: { mode: 'fixed', currency: 'USD', amount: '0.002' }, protocols: [{ x402: {} }] },
         parameters: [
@@ -820,6 +873,87 @@ Distribution Math API — pure Cloudflare Worker math, no upstream dependencies,
 `;
 
 // ---------------------------------------------------------------------------
+// Input validation (pre-gate: runs BEFORE checkPayment — invalid inputs return free 400)
+// ---------------------------------------------------------------------------
+
+// Validate /dist/normal params. Returns null if valid, or a 400 Response if invalid.
+function validateNormalParams(params) {
+  const x = params.x;
+  if (x === undefined || x === null || x === '') {
+    return jsonResponse({ error: 'x query param required (number)' }, 400);
+  }
+  const xNum = Number(x);
+  if (!isFinite(xNum) || isNaN(xNum)) {
+    return jsonResponse({ error: 'x must be a finite number' }, 400);
+  }
+  const mu = params.mu !== undefined ? Number(params.mu) : 0;
+  if (params.mu !== undefined && (!isFinite(mu) || isNaN(mu))) {
+    return jsonResponse({ error: 'mu must be a finite number' }, 400);
+  }
+  const sigma = params.sigma !== undefined ? Number(params.sigma) : 1;
+  if (params.sigma !== undefined && (!isFinite(sigma) || isNaN(sigma) || sigma <= 0)) {
+    return jsonResponse({ error: 'sigma must be a finite positive number' }, 400);
+  }
+  const op = (params.op || 'pdf').toLowerCase();
+  if (!['pdf', 'cdf', 'quantile'].includes(op)) {
+    return jsonResponse({ error: 'op must be pdf, cdf, or quantile' }, 400);
+  }
+  return null; // valid
+}
+
+// Validate /dist/t params. Returns null if valid, or a 400 Response if invalid.
+function validateTParams(params) {
+  const x = params.x;
+  if (x === undefined || x === null || x === '') {
+    return jsonResponse({ error: 'x query param required (number)' }, 400);
+  }
+  const xNum = Number(x);
+  if (!isFinite(xNum) || isNaN(xNum)) {
+    return jsonResponse({ error: 'x must be a finite number' }, 400);
+  }
+  const dofRaw = params.dof;
+  if (dofRaw === undefined || dofRaw === null || dofRaw === '') {
+    return jsonResponse({ error: 'dof query param required (integer >= 1)' }, 400);
+  }
+  const dof = parseInt(dofRaw, 10);
+  if (isNaN(dof) || dof < 1 || String(dof) !== String(dofRaw)) {
+    return jsonResponse({ error: 'dof must be an integer >= 1' }, 400);
+  }
+  const op = (params.op || 'cdf').toLowerCase();
+  if (!['cdf', 'quantile'].includes(op)) {
+    return jsonResponse({ error: 'op must be cdf or quantile' }, 400);
+  }
+  return null; // valid
+}
+
+// Validate /dist/fit params. Returns null if valid, or a 400 Response if invalid.
+function validateFitParams(params) {
+  const raw = (params.data || '').trim();
+  if (!raw) {
+    return jsonResponse({ error: 'data query param required (comma-separated numbers)' }, 400);
+  }
+  const values = raw.split(',').map(s => {
+    const trimmed = s.trim();
+    if (trimmed === '') return NaN;
+    const v = Number(trimmed);
+    return v;
+  });
+  // Check every element is a finite number
+  for (let i = 0; i < values.length; i++) {
+    if (!isFinite(values[i]) || isNaN(values[i])) {
+      return jsonResponse({ error: `data element ${i + 1} is not a finite number: "${raw.split(',')[i].trim()}"` }, 400);
+    }
+  }
+  if (values.length < 10) {
+    return jsonResponse({ error: 'At least 10 finite numbers required' }, 400);
+  }
+  if (values.length > 1000) {
+    return jsonResponse({ error: 'At most 1000 numbers allowed' }, 400);
+  }
+  return null; // valid
+}
+
+// ---------------------------------------------------------------------------
 // Request handlers
 // ---------------------------------------------------------------------------
 
@@ -916,8 +1050,8 @@ async function handleFit(params) {
   // Best = lowest ksD
   const best = fits.reduce((a, b) => a.ksD < b.ksD ? a : b);
 
-  // Fit summary for receipt
-  const fitSummary = { n: data.length, best: best.dist };
+  // Fit summary for receipt (include per-fit params + D stats to cut collision risk)
+  const fitSummary = { n: data.length, fits: fits.map(f => ({ dist: f.dist, params: f.params, ksD: f.ksD })) };
   const receipt = await generateReceipt('/dist/fit', { n: data.length }, 'fit', fitSummary);
 
   return jsonResponse({ n: data.length, fits, best, receipt });
@@ -935,6 +1069,11 @@ async function handleHealth() {
 // ---------------------------------------------------------------------------
 // Main fetch handler
 // ---------------------------------------------------------------------------
+// Named exports for self-test
+export { erf, normalCdf, normalPdf, normalQuantile, logBeta, regularizedIncompleteBeta, tCdf, tQuantile,
+         fitNormal, fitLognormal, fitExponential, fitUniform, ksD,
+         normalCdfFn, lognormalCdfFn, exponentialCdfFn, uniformCdfFn };
+
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
@@ -973,8 +1112,10 @@ export default {
       });
     }
 
-    // Paid routes — route first, then x402 gate
+    // Paid routes — validate input first (free 400 on invalid), then x402 gate
     if (path === '/dist/normal') {
+      const validationError = validateNormalParams(params);
+      if (validationError) return validationError;
       let settleResponse = null;
       let x402Outcome = null;
       const paymentCheck = await checkPayment(request, 'dist/normal', request.url, env);
@@ -995,6 +1136,8 @@ export default {
     }
 
     if (path === '/dist/t') {
+      const validationError = validateTParams(params);
+      if (validationError) return validationError;
       let settleResponse = null;
       let x402Outcome = null;
       const paymentCheck = await checkPayment(request, 'dist/t', request.url, env);
@@ -1015,6 +1158,8 @@ export default {
     }
 
     if (path === '/dist/fit') {
+      const validationError = validateFitParams(params);
+      if (validationError) return validationError;
       let settleResponse = null;
       let x402Outcome = null;
       const paymentCheck = await checkPayment(request, 'dist/fit', request.url, env);

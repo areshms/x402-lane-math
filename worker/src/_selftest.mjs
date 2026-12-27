@@ -1,175 +1,349 @@
 /**
  * Self-test for Distribution Math API numeric routines.
+ * Imports the ACTUAL worker functions from index.js and compares against
+ * scipy-computed reference values (hard-coded, generated with scipy 1.13.1).
+ *
  * Run with: node worker/src/_selftest.mjs
  * NOT deployed — local sanity check only.
  */
 
-// --- Math functions (pure, copy from index.js) ---
+import {
+  normalCdf, normalPdf, normalQuantile,
+  tCdf, tQuantile,
+} from './index.js';
 
-function erf(x) {
-  const sign = x >= 0 ? 1 : -1;
-  const a = Math.abs(x);
-  const p = 0.3275911;
-  const t = 1.0 / (1.0 + p * a);
-  const y = 1.0 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-a * a);
-  return sign * y;
+// ---------------------------------------------------------------------------
+// Reference tables (computed with scipy 1.13.1, scipy.stats)
+// ---------------------------------------------------------------------------
+
+// Normal CDF refs: x → scipy.stats.norm.cdf(x)
+// Generated: python3 -c "from scipy import stats; [print(stats.norm.cdf(x)) for x in [-3,-2,-1.5,-1,-0.5,0,0.5,1,1.5,2,2.5,3,5]]"
+const NORMAL_CDF_REFS = {
+  '-3': 0.001349898031630,
+  '-2': 0.022750131948179,
+  '-1.5': 0.066807201268858,
+  '-1': 0.158655253931457,
+  '-0.5': 0.308537538725987,
+  '0': 0.500000000000000,
+  '0.5': 0.691462461274013,
+  '1': 0.841344746068543,
+  '1.5': 0.933192798731142,
+  '2': 0.977249868051821,
+  '2.5': 0.993790334674224,
+  '3': 0.998650101968370,
+  '5': 0.999999713348428,
+};
+
+// Normal PDF refs: x → scipy.stats.norm.pdf(x)
+const NORMAL_PDF_REFS = {
+  '-3': 0.004431848411938,
+  '-2': 0.053990966513188,
+  '-1.5': 0.129517595665892,
+  '-1': 0.241970724519143,
+  '-0.5': 0.352065326764300,
+  '0': 0.398942280401433,
+  '0.5': 0.352065326764300,
+  '1': 0.241970724519143,
+  '1.5': 0.129517595665892,
+  '2': 0.053990966513188,
+  '2.5': 0.017528300493569,
+  '3': 0.004431848411938,
+  '5': 0.000001486719515,
+};
+
+// Normal quantile refs: p → scipy.stats.norm.ppf(p)
+const NORMAL_QUANTILE_REFS = {
+  '0.5': 0,
+  '0.025': -1.959963984540054,
+  '0.975': 1.959963984540054,
+  '0.001': -3.090232306167813,
+  '0.999': 3.090232306167813,
+  '0.16': -0.994457883209753,
+  '0.84': 0.994457883209753,
+  '0.05': -1.644853626951473,
+  '0.95': 1.644853626951472,
+  '0.01': -2.326347874040841,
+  '0.99': 2.326347874040841,
+};
+
+// t CDF refs: dof x value → scipy.stats.t.cdf(x, dof)
+// (dofs = [1,2,3,4,7,10,18,30,120], xs = [-3,-2,-1.5,-1,-0.5,0,0.5,1,1.5,2,2.09,2.5,3,5])
+const T_CDF_REFS = {
+  '1 -3': 0.102416382349567,
+  '1 -2': 0.147583617650433,
+  '1 -1.5': 0.187167041810999,
+  '1 -1': 0.250000000000000,
+  '1 -0.5': 0.352416382349567,
+  '1 0': 0.500000000000000,
+  '1 0.5': 0.647583617650433,
+  '1 1': 0.750000000000000,
+  '1 1.5': 0.812832958189001,
+  '1 2': 0.852416382349567,
+  '1 2.09': 0.857946306595819,
+  '1 2.5': 0.878881058409157,
+  '1 3': 0.897583617650433,
+  '1 5': 0.937167041810999,
+  '2 -3': 0.047732983133355,
+  '2 -2': 0.091751709536137,
+  '2 -1.5': 0.136196562445500,
+  '2 -1': 0.211324865405187,
+  '2 -0.5': 0.333333333333333,
+  '2 0': 0.500000000000000,
+  '2 0.5': 0.666666666666667,
+  '2 1': 0.788675134594813,
+  '2 1.5': 0.863803437554500,
+  '2 2': 0.908248290463863,
+  '2 2.09': 0.914105837972930,
+  '2 2.5': 0.935194139889245,
+  '2 3': 0.952267016866645,
+  '2 5': 0.981125224324688,
+  '3 -3': 0.028834442811219,
+  '3 -2': 0.069662984279422,
+  '3 -1.5': 0.115291932622411,
+  '3 -1': 0.195501109477885,
+  '3 -0.5': 0.325723982424076,
+  '3 0': 0.500000000000000,
+  '3 0.5': 0.674276017575925,
+  '3 1': 0.804498890522115,
+  '3 1.5': 0.884708067377589,
+  '3 2': 0.930337015720578,
+  '3 2.09': 0.936111513663704,
+  '3 2.5': 0.956146676495967,
+  '3 3': 0.971165557188781,
+  '3 5': 0.992303780963349,
+  '4 -3': 0.019970984035859,
+  '4 -2': 0.058058261758408,
+  '4 -1.5': 0.104000000000000,
+  '4 -1': 0.186950483150029,
+  '4 -0.5': 0.321664981590932,
+  '4 0': 0.500000000000000,
+  '4 0.5': 0.678335018409068,
+  '4 1': 0.813049516849971,
+  '4 1.5': 0.896000000000000,
+  '4 2': 0.941941738241592,
+  '4 2.09': 0.947584641442130,
+  '4 2.5': 0.966616727594006,
+  '4 3': 0.980029015964141,
+  '4 5': 0.996254783059363,
+  '7 -3': 0.009971063065996,
+  '7 -2': 0.042809664281488,
+  '7 -1.5': 0.088649243494985,
+  '7 -1': 0.175308331410104,
+  '7 -0.5': 0.316203567844642,
+  '7 0': 0.500000000000000,
+  '7 0.5': 0.683796432155358,
+  '7 1': 0.824691668589896,
+  '7 1.5': 0.911350756505015,
+  '7 2': 0.957190335718512,
+  '7 2.09': 0.962514986671291,
+  '7 2.5': 0.979503890707124,
+  '7 3': 0.990028936934004,
+  '7 5': 0.999217361023414,
+  '10 -3': 0.006671827511285,
+  '10 -2': 0.036694017385370,
+  '10 -1.5': 0.082253663222720,
+  '10 -1': 0.170446566151030,
+  '10 -0.5': 0.313946802871486,
+  '10 0': 0.500000000000000,
+  '10 0.5': 0.686053197128514,
+  '10 1': 0.829553433848970,
+  '10 1.5': 0.917746336777280,
+  '10 2': 0.963305982614630,
+  '10 2.09': 0.968435479109285,
+  '10 2.5': 0.984276577881696,
+  '10 3': 0.993328172488715,
+  '10 5': 0.999731333198622,
+  '18 -3': 0.003842706070157,
+  '18 -2': 0.030410732834666,
+  '18 -1.5': 0.075475226092134,
+  '18 -1': 0.165282465639092,
+  '18 -0.5': 0.311566228648293,
+  '18 0': 0.500000000000000,
+  '18 0.5': 0.688433771351707,
+  '18 1': 0.834717534360908,
+  '18 1.5': 0.924524773907866,
+  '18 2': 0.969589267165334,
+  '18 2.09': 0.974459756734981,
+  '18 2.5': 0.988845989883989,
+  '18 3': 0.996157293929843,
+  '18 5': 0.999953579287213,
+  '30 -3': 0.002694982032826,
+  '30 -2': 0.027312522481492,
+  '30 -1.5': 0.072032964564323,
+  '30 -1': 0.162654307713015,
+  '30 -0.5': 0.310361502442564,
+  '30 0': 0.500000000000000,
+  '30 0.5': 0.689638497557436,
+  '30 1': 0.837345692286985,
+  '30 1.5': 0.927967035435677,
+  '30 2': 0.972687477518508,
+  '30 2.09': 0.977402148577381,
+  '30 2.5': 0.990942175465967,
+  '30 3': 0.997305017967174,
+  '30 5': 0.999988351657267,
+  '120 -3': 0.001641950860117,
+  '120 -2': 0.023879263670164,
+  '120 -1.5': 0.068120417615360,
+  '120 -1': 0.159661361932211,
+  '120 -0.5': 0.308995362169199,
+  '120 0': 0.500000000000000,
+  '120 0.5': 0.691004637830801,
+  '120 1': 0.840338638067789,
+  '120 1.5': 0.931879582384640,
+  '120 2': 0.976120736329836,
+  '120 2.09': 0.980635219605334,
+  '120 2.5': 0.993115232537485,
+  '120 3': 0.998358049139883,
+  '120 5': 0.999999010904710,
+};
+
+// t quantile refs: dof p → scipy.stats.t.ppf(p, dof)
+// p = [0.95, 0.975, 0.99, 0.999]
+const T_QUANTILE_REFS = {
+  '1 0.95': 6.313751514800932,
+  '1 0.975': 12.706204736432095,
+  '1 0.99': 31.820515953757582,
+  '1 0.999': 318.308838985541911,
+  '2 0.95': 2.919985580355516,
+  '2 0.975': 4.302652729696142,
+  '2 0.99': 6.964556734283269,
+  '2 0.999': 22.327124769975420,
+  '3 0.95': 2.353363434801826,
+  '3 0.975': 3.182446305284263,
+  '3 0.99': 4.540702858471383,
+  '3 0.999': 10.214531852405331,
+  '4 0.95': 2.131846786326649,
+  '4 0.975': 2.776445105197799,
+  '4 0.99': 3.746947387981137,
+  '4 0.999': 7.173182219782318,
+  '7 0.95': 1.894578605061305,
+  '7 0.975': 2.364624251592784,
+  '7 0.99': 2.997951566868528,
+  '7 0.999': 4.785289628649168,
+  '10 0.95': 1.812461122810733,
+  '10 0.975': 2.228138851964939,
+  '10 0.99': 2.763769458112695,
+  '10 0.999': 4.143700494046623,
+  '18 0.95': 1.734063606617535,
+  '18 0.975': 2.100922040240960,
+  '18 0.99': 2.552379630179453,
+  '18 0.999': 3.610484884825092,
+  '30 0.95': 1.697260886593957,
+  '30 0.975': 2.042272456301237,
+  '30 0.99': 2.457261542400570,
+  '30 0.999': 3.385184866818216,
+  '120 0.95': 1.657650899347380,
+  '120 0.975': 1.979930405052777,
+  '120 0.99': 2.357824612648755,
+  '120 0.999': 3.159538743317110,
+};
+
+// ---------------------------------------------------------------------------
+// Test runner
+// ---------------------------------------------------------------------------
+
+function fmt(val) {
+  return typeof val === 'number' ? val.toExponential(8) : String(val);
 }
 
-function normalCdf(x, mu, sigma) {
-  const z = (x - mu) / sigma;
-  return 0.5 * (1 + erf(z / Math.SQRT2));
-}
-
-function normalPdf(x, mu, sigma) {
-  const z = (x - mu) / sigma;
-  return Math.exp(-0.5 * z * z) / (sigma * Math.sqrt(2 * Math.PI));
-}
-
-function normalQuantile(p, mu, sigma) {
-  if (p <= 0) return -Infinity;
-  if (p >= 1) return Infinity;
-  const q = p > 0.5 ? 1 - p : p;
-  const a = [-3.969683028665376e+01, 2.209460984245205e+02, -2.759285104469687e+02, 1.383577518672690e+02, -3.066479806614716e+01, 2.506628277459239e+00];
-  const b = [-5.447609879822406e+01, 1.615858368580409e+02, -1.556989798598866e+02, 6.680131188771972e+01, -1.328068155288572e+01];
-  const c = [-7.784894002430293e-03, -3.223964580411365e-01, -2.400758277161838e+00, -2.549732539343734e+00, 4.374664141464968e+00, 2.938163982698783e+00];
-  const d = [7.784695709041462e-03, 3.224671290700398e-01, 2.445134137142996e+00, 3.754408661907416e+00];
-  const r = Math.sqrt(-2 * Math.log(q));
-  let z;
-  if (q < 0.0465) {
-    z = (((((c[0] * r + c[1]) * r + c[2]) * r + c[3]) * r + c[4]) * r + c[5]) / ((((d[0] * r + d[1]) * r + d[2]) * r + d[3]) * r + 1);
-  } else {
-    z = -((((((a[0] * q + a[1]) * q + a[2]) * q + a[3]) * q + a[4]) * q + a[5]) / (((((b[0] * q + b[1]) * q + b[2]) * q + b[3]) * q + b[4]) * q + 1));
+function maxAbsError(results) {
+  let maxE = 0;
+  for (const r of results) {
+    if (r.error > maxE) maxE = r.error;
   }
-  if (p > 0.5) z = -z;
-  return mu + sigma * z;
+  return maxE;
 }
 
-function logBeta(a, b) {
-  const lng = (z) => {
-    if (z < 0.5) return Math.log(Math.PI / Math.sin(Math.PI * z)) - lng(1 - z);
-    return (z - 0.5) * Math.log(z) - z + 0.5 * Math.log(2 * Math.PI) + 1 / (12 * z) - 1 / (360 * z * z * z);
-  };
-  return lng(a) + lng(b) - lng(a + b);
-}
-
-function regularizedIncompleteBeta(a, b, x) {
-  if (x < 0 || x > 1) return 0;
-  if (x === 0 || x === 1) return x;
-  if (x > (a + 1) / (a + b + 2)) {
-    return 1 - regularizedIncompleteBeta(b, a, 1 - x);
+function printTable(label, results, threshold) {
+  console.log(`\n--- ${label} ---`);
+  console.log(`| Test | Got | Expected | Abs Error | Threshold | PASS? |`);
+  console.log(`|------|-----|----------|-----------|-----------|-------|`);
+  let allPass = true;
+  for (const r of results) {
+    const pass = r.error <= threshold;
+    if (!pass) allPass = false;
+    console.log(`| ${r.name} | ${fmt(r.got)} | ${fmt(r.expected)} | ${r.error.toExponential(4)} | ${threshold.toExponential(1)} | ${pass ? 'PASS' : 'FAIL'} |`);
   }
-  const lbeta = logBeta(a, b);
-  const front = Math.exp(Math.log(x) * a + Math.log(1 - x) * b - lbeta) / a;
-  const maxIter = 500;
-  const terms = new Array(maxIter);
-  for (let m = 1; m <= Math.ceil(maxIter / 2); m++) {
-    const idx_odd = 2 * m - 2;
-    const idx_even = 2 * m - 1;
-    if (idx_odd < maxIter) {
-      terms[idx_odd] = -(a + m - 1) * (a + b + m - 1) * x / ((a + 2 * m - 2) * (a + 2 * m - 1));
-    }
-    if (idx_even < maxIter) {
-      terms[idx_even] = m * (b - m) * x / ((a + 2 * m - 1) * (a + 2 * m));
-    }
-  }
-  let f = 0.0;
-  for (let n = maxIter - 1; n >= 0; n--) {
-    f = terms[n] / (1.0 + f);
-  }
-  return front / (1.0 + f);
+  const maxErr = maxAbsError(results);
+  console.log(`\nMax abs error: ${maxErr.toExponential(4)}  Threshold: ${threshold.toExponential(1)}`);
+  console.log(`Overall: ${allPass ? 'PASS' : 'FAIL'}`);
+  return allPass;
 }
 
-function tCdf(x, dof) {
-  const p = regularizedIncompleteBeta(dof / 2, 0.5, dof / (dof + x * x));
-  if (x >= 0) return 1 - 0.5 * p;
-  else return 0.5 * p;
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+console.log('=== Distribution Math API Self-Test (scipy-referenced) ===\n');
+
+const normalCdfResults = [];
+for (const [xs, expected] of Object.entries(NORMAL_CDF_REFS)) {
+  const x = parseFloat(xs);
+  const got = normalCdf(x, 0, 1);
+  normalCdfResults.push({ name: `Φ(${x})`, got, expected, error: Math.abs(got - expected) });
 }
 
-function tQuantile(p, dof) {
-  if (p <= 0) return -Infinity;
-  if (p >= 1) return Infinity;
-  if (p === 0.5) return 0;
-  let lo = -100, hi = 100;
-  while (tCdf(lo, dof) > p) lo *= 2;
-  while (tCdf(hi, dof) < p) hi *= 2;
-  for (let i = 0; i < 80; i++) {
-    const mid = (lo + hi) / 2;
-    if (tCdf(mid, dof) < p) lo = mid;
-    else hi = mid;
-    if (hi - lo < 1e-12) break;
-  }
-  return (lo + hi) / 2;
+const normalPdfResults = [];
+for (const [xs, expected] of Object.entries(NORMAL_PDF_REFS)) {
+  const x = parseFloat(xs);
+  const got = normalPdf(x, 0, 1);
+  normalPdfResults.push({ name: `φ(${x})`, got, expected, error: Math.abs(got - expected) });
 }
 
-function fitNormal(data) {
-  const n = data.length;
-  const mean = data.reduce((s, v) => s + v, 0) / n;
-  const variance = data.reduce((s, v) => s + (v - mean) ** 2, 0) / n;
-  const sigma = Math.sqrt(variance);
-  return { mean, sigma };
+const normalQuantileResults = [];
+for (const [ps, expected] of Object.entries(NORMAL_QUANTILE_REFS)) {
+  const p = parseFloat(ps);
+  const got = normalQuantile(p, 0, 1);
+  normalQuantileResults.push({ name: `Φ⁻¹(${p})`, got, expected, error: Math.abs(got - expected) });
 }
 
-// --- Tests ---
+const tCdfResults = [];
+for (const [key, expected] of Object.entries(T_CDF_REFS)) {
+  const [dof, xs] = key.split(' ');
+  const x = parseFloat(xs);
+  const got = tCdf(x, parseInt(dof, 10));
+  tCdfResults.push({ name: `t(${dof},${x})`, got, expected, error: Math.abs(got - expected) });
+}
 
-console.log('=== Distribution Math API Self-Test ===\n');
+const tQuantileResults = [];
+for (const [key, expected] of Object.entries(T_QUANTILE_REFS)) {
+  const [dof, ps] = key.split(' ');
+  const p = parseFloat(ps);
+  const got = tQuantile(p, parseInt(dof, 10));
+  tQuantileResults.push({ name: `t⁻¹(${dof},${p})`, got, expected, error: Math.abs(got - expected) });
+}
 
-// 1. Normal CDF at x=1.96
-const ncdf = normalCdf(1.96, 0, 1);
-console.log(`normalCdf(1.96, 0, 1) = ${ncdf}`);
-console.log(`  Expected ≈ 0.975002, diff = ${Math.abs(ncdf - 0.975002).toFixed(8)}`);
-console.log(`  PASS: ${Math.abs(ncdf - 0.975002) < 0.001 ? 'YES' : 'NO'}\n`);
+// Near-0.5 normal quantile test (Acklam polynomial divergence check)
+const near05Results = [];
+const near05ps = [0.4999, 0.5001];
+const near05Refs = { '0.4999': -0.000250662830088, '0.5001': 0.000250662830088 };
+for (const [ps, expected] of Object.entries(near05Refs)) {
+  const p = parseFloat(ps);
+  const got = normalQuantile(p, 0, 1);
+  near05Results.push({ name: `Φ⁻¹(${p})`, got, expected, error: Math.abs(got - expected) });
+}
 
-// 2. Normal PDF at x=0
-const npdf = normalPdf(0, 0, 1);
-console.log(`normalPdf(0, 0, 1) = ${npdf}`);
-console.log(`  Expected ≈ 0.398942, diff = ${Math.abs(npdf - 0.398942).toFixed(8)}`);
-console.log(`  PASS: ${Math.abs(npdf - 0.398942) < 0.001 ? 'YES' : 'NO'}\n`);
+// ---------------------------------------------------------------------------
+// Print results
+// ---------------------------------------------------------------------------
 
-// 3. Normal quantile: p=0.975 → z≈1.96
-const nq = normalQuantile(0.975, 0, 1);
-console.log(`normalQuantile(0.975, 0, 1) = ${nq}`);
-console.log(`  Expected ≈ 1.95996, diff = ${Math.abs(nq - 1.95996).toFixed(8)}`);
-console.log(`  PASS: ${Math.abs(nq - 1.95996) < 0.01 ? 'YES' : 'NO'}\n`);
+let allPass = true;
 
-// 4. t CDF at x=2.09, dof=18
-const tcdf = tCdf(2.09, 18);
-console.log(`tCdf(2.09, 18) = ${tcdf}`);
-console.log(`  Expected ≈ 0.974460 (scipy reference)`);
-console.log(`  Two-tailed p-value: ${(2 * (1 - tcdf)).toFixed(6)}`);
-console.log(`  PASS: ${Math.abs(tcdf - 0.974460) < 0.005 ? 'YES' : 'NO'}\n`);
+allPass &= printTable('Normal CDF (threshold 1e-6)', normalCdfResults, 1e-6);
+allPass &= printTable('Normal PDF (threshold 1e-6)', normalPdfResults, 1e-6);
+allPass &= printTable('Normal Quantile (threshold 1e-7)', normalQuantileResults, 1e-7);
+allPass &= printTable('t CDF (threshold 1e-6)', tCdfResults, 1e-6);
+allPass &= printTable('t Quantile (threshold 1e-7)', tQuantileResults, 1e-7);
+allPass &= printTable('Normal Quantile near 0.5 (threshold 1e-7)', near05Results, 1e-7);
 
-// 5. t quantile at p=0.975, dof=18
-const tq = tQuantile(0.975, 18);
-console.log(`tQuantile(0.975, 18) = ${tq}`);
-console.log(`  Expected ≈ 2.10092 (scipy reference)`);
-console.log(`  PASS: ${Math.abs(tq - 2.10092) < 0.05 ? 'YES' : 'NO'}\n`);
+console.log(`\n=== Max Abs Error Summary ===`);
+console.log(`Normal CDF:      ${maxAbsError(normalCdfResults).toExponential(4)} (<=1e-6)`);
+console.log(`Normal PDF:      ${maxAbsError(normalPdfResults).toExponential(4)} (<=1e-6)`);
+console.log(`Normal Quantile: ${maxAbsError(normalQuantileResults).toExponential(4)} (<=1e-7)`);
+console.log(`t CDF:           ${maxAbsError(tCdfResults).toExponential(4)} (<=1e-6)`);
+console.log(`t Quantile:      ${maxAbsError(tQuantileResults).toExponential(4)} (<=1e-7)`);
+console.log(`Normal Q near05: ${maxAbsError(near05Results).toExponential(4)} (<=1e-7)`);
 
-// 6. Fit near-identical numbers
-const fitData = [2.1, 1.9, 2.3, 2.0, 2.2, 1.8, 2.4, 2.1, 2.0, 2.2];
-const { mean, sigma } = fitNormal(fitData);
-console.log(`fitNormal on [${fitData.join(',')}]:`);
-console.log(`  mean = ${mean.toFixed(6)}`);
-console.log(`  sigma = ${sigma.toFixed(6)}`);
-console.log(`  PASS: ${Math.abs(mean - 2.1) < 0.05 && sigma < 0.3 ? 'YES' : 'NO'}\n`);
+console.log(`\n=== OVERALL: ${allPass ? 'ALL PASS' : 'SOME FAIL'} ===`);
 
-// 7. t CDF symmetric check (one-tailed at x=0 should be 0.5)
-const tcdf0 = tCdf(0, 10);
-console.log(`tCdf(0, 10) = ${tcdf0} (should be 0.5)`);
-console.log(`  PASS: ${Math.abs(tcdf0 - 0.5) < 0.001 ? 'YES' : 'NO'}\n`);
-
-// 8. Normal CDF at negative (Phi(-1.96) ≈ 0.025)
-const ncdfNeg = normalCdf(-1.96, 0, 1);
-console.log(`normalCdf(-1.96, 0, 1) = ${ncdfNeg} (≈ 0.025)`);
-console.log(`  PASS: ${Math.abs(ncdfNeg - 0.025) < 0.001 ? 'YES' : 'NO'}\n`);
-
-// 9. Normal CDF at x=0 (should be 0.5)
-const ncdf0 = normalCdf(0, 0, 1);
-console.log(`normalCdf(0, 0, 1) = ${ncdf0} (should be 0.5)`);
-console.log(`  PASS: ${Math.abs(ncdf0 - 0.5) < 0.001 ? 'YES' : 'NO'}\n`);
-
-// 10. t CDF at large x (should approach 1)
-const tcdfLarge = tCdf(10, 3);
-console.log(`tCdf(10, 3) = ${tcdfLarge} (should be ~0.998)`);
-console.log(`  PASS: ${tcdfLarge > 0.99 ? 'YES' : 'NO'}\n`);
-
-console.log('=== All tests complete ===');
+process.exit(allPass ? 0 : 1);
